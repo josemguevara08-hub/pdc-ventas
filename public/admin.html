@@ -36,6 +36,7 @@
       <button data-tab="ventas" class="activa">Ventas</button>
       <button data-tab="catalogo">Productos y precios</button>
       <button data-tab="inventario">Inventario</button>
+      <button data-tab="creadores">Creadores</button>
       <button data-tab="empleados">Empleados</button>
       <button data-tab="puntos">Puntos y pagos</button>
     </nav>
@@ -61,7 +62,7 @@
             <button class="btn btn-secundario" id="b-excel">Descargar Excel</button>
             <button class="btn btn-secundario" id="b-respaldo">Respaldo completo</button>
           </div>
-          <p class="nota">Ingresos calculados a precio de lista (la app no registra cobros ni descuentos). "Respaldo completo" descarga todas las ventas desde el inicio: hazlo una vez por semana.</p>
+          <p class="nota">Ingresos calculados a precio de lista (la app no registra cobros ni descuentos). Los pedidos de creadores de contenido no suman a ventas ni a ingresos: aparecen aparte. "Respaldo completo" descarga todas las ventas desde el inicio: hazlo una vez por semana.</p>
         </div>
 
         <div class="kpis" id="kpis"></div>
@@ -73,6 +74,8 @@
             <div class="panel"><h2 class="titulo">Por método de pago</h2><div class="tabla-cont" id="t-metodo"></div></div>
           </div>
         </div>
+        <div class="panel"><h2 class="titulo">Pedidos de creadores de contenido (sin cobro)</h2><div class="tabla-cont" id="t-creadores"></div>
+          <p class="nota">Valor de lista = lo que costarían esas piezas a precio normal. Solo es referencia: no es un ingreso.</p></div>
         <div class="panel"><h2 class="titulo">Detalle</h2><div class="tabla-cont" id="t-detalle"></div></div>
       </div>
 
@@ -105,9 +108,30 @@
             <button class="btn btn-primario" id="i-consultar">Consultar</button>
             <button class="btn btn-secundario" id="i-excel">Descargar Excel</button>
           </div>
-          <p class="nota">Inicial = lo que contaron al abrir. Llegó = resurtidos del día. Ajustes = correcciones a mano (positivas o negativas). Vendido = solo ventas activas; si se cancela una venta, sus piezas regresan. Quedan = Inicial + Llegó + Ajustes - Vendido.</p>
+          <p class="nota">Inicial = lo que contaron al abrir. Llegó = resurtidos del día. Ajustes = correcciones a mano y diferencias del cierre (positivas o negativas). Merma = piezas que se tiraron. Vendido = solo ventas activas; si se cancela una venta, sus piezas regresan. Creadores = piezas que se dieron sin cobro. Quedan = Inicial + Llegó + Ajustes - Merma - Vendido - Creadores. Si un carrito cierra y vuelve a abrir el mismo día, se muestra desde la última apertura.</p>
         </div>
         <div class="panel"><div class="tabla-cont" id="i-tabla"></div></div>
+        <div class="panel"><h2 class="titulo">Cierres del día</h2><div class="tabla-cont" id="i-cierres"></div>
+          <p class="nota">Cuando el conteo de cierre no cuadra, la app se ajusta a lo que contaron y queda la nota del empleado.</p></div>
+        <div class="panel"><h2 class="titulo">Mermas</h2><div class="tabla-cont" id="i-mermas"></div></div>
+      </div>
+
+      <!-- ===== Creadores de contenido ===== -->
+      <div data-panel="creadores" hidden>
+        <div class="panel">
+          <h2 class="titulo">Generar código para creador de contenido</h2>
+          <form id="g-form" class="filtros">
+            <div class="campo"><label for="g-creador">Nombre o cuenta del creador</label><input id="g-creador" required maxlength="120"></div>
+            <div class="campo"><label for="g-punto">Punto donde lo va a usar</label><select id="g-punto" required></select></div>
+            <div class="campo"><label for="g-vence">Sirve hasta (incluido)</label><input type="date" id="g-vence" required></div>
+            <div><button class="btn btn-primario" type="submit" id="g-generar">Generar código</button></div>
+          </form>
+          <div class="campo" style="margin-top:12px"><label for="g-notas">Notas internas (solo las ve el equipo con acceso al panel)</label>
+            <textarea id="g-notas" class="motivo" maxlength="1000" rows="2" placeholder="Ej. Colaboración de diciembre, 2 reels"></textarea></div>
+          <div class="codigo-nuevo" id="g-resultado" hidden></div>
+          <p class="nota">Cada código sirve una sola vez y solo en el punto elegido. El personal lo escribe al revisar el pedido y la app lo registra sin cobro: las piezas se descuentan del inventario.</p>
+        </div>
+        <div class="panel"><h2 class="titulo">Códigos generados</h2><div class="tabla-cont" id="g-tabla"></div></div>
       </div>
 
       <!-- ===== Empleados ===== -->

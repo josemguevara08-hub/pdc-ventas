@@ -96,6 +96,7 @@
     $$('[data-panel]').forEach((p) => { p.hidden = p.dataset.panel !== b.dataset.tab; });
     if (b.dataset.tab === 'empleados') cargarEmpleados();
     if (b.dataset.tab === 'inventario') consultarInventario();
+    if (b.dataset.tab === 'creadores') cargarCodigos();
   });
 
   // =====================================================================
@@ -117,7 +118,12 @@
 
     const opts = (arr, val, txt) => arr.map((x) => `<option value="${esc(x[val])}">${esc(x[txt])}</option>`).join('');
     $('#f-punto').innerHTML = '<option value="">Todos</option>' + opts(D.puntos, 'id', 'nombre');
-    $('#f-metodo').innerHTML = '<option value="">Todos</option>' + opts(D.metodos, 'id', 'nombre');
+    const mSel = $('#f-metodo').value;
+    $('#f-metodo').innerHTML = '<option value="">Todos</option>' + opts(D.metodos, 'id', 'nombre') + '<option value="__creador">Creador de contenido</option>';
+    $('#f-metodo').value = mSel;
+    const gSel = $('#g-punto').value;
+    $('#g-punto').innerHTML = opts(D.puntos.filter((p) => p.activo), 'id', 'nombre');
+    $('#g-punto').value = gSel || 'artz';
     $('#e-punto').innerHTML = opts(D.puntos, 'id', 'nombre');
     const iSel = $('#i-punto').value;
     $('#i-punto').innerHTML = '<option value="">Todos</option>' + opts(D.puntos.filter((p) => p.usa_inventario), 'id', 'nombre');
@@ -138,7 +144,8 @@
       if (filtros.desde) q = q.gte('fecha', filtros.desde);
       if (filtros.hasta) q = q.lte('fecha', filtros.hasta);
       if (filtros.punto) q = q.eq('punto_id', filtros.punto);
-      if (filtros.metodo) q = q.eq('metodo_pago_id', filtros.metodo);
+      if (filtros.metodo === '__creador') q = q.eq('tipo', 'creador');
+      else if (filtros.metodo) q = q.eq('metodo_pago_id', filtros.metodo);
       if (filtros.estado) q = q.eq('estado', filtros.estado);
       const { data, error } = await q.order('fecha_venta', { ascending: false }).order('detalle_id', { ascending: true }).range(desde, desde + paso - 1);
       if (error) throw error;
@@ -190,8 +197,14 @@
       ${pie ? `<tfoot><tr>${pie.map((p, i) => `<td class="${cols[i].num ? 'num' : ''}">${esc(p)}</td>`).join('')}</tr></tfoot>` : ''}</table>`;
   }
 
+  const esCreador = (f) => f.tipo === 'creador';
+  const pagoTexto = (f) => esCreador(f) ? `Creador de contenido${f.creador ? ' (' + f.creador + ')' : ''}`
+    : f.metodo_pago + (f.tipo_tarjeta ? ' ' + ({ credito: 'crédito', debito: 'débito', amex: 'American Express' }[f.tipo_tarjeta] || '') : '');
+
   function pintarVentas() {
-    const filas = filasFiltradas();
+    const todas = filasFiltradas();
+    const filas = todas.filter((f) => !esCreador(f));          // ventas cobradas
+    const filasCreador = todas.filter(esCreador);               // pedidos sin cobro
     const activas = filas.filter((f) => f.estado === 'activa');
     const ventas = new Set(activas.map((f) => f.venta_id)).size;
     const piezas = activas.reduce((a, f) => a + f.cantidad, 0);
@@ -199,11 +212,15 @@
     const filasCanc = filas.filter((f) => f.estado === 'cancelada');
     const canceladas = new Set(filasCanc.map((f) => f.venta_id)).size;
     const montoCanc = filasCanc.reduce((a, f) => a + Number(f.importe), 0);
+    const creadorAct = filasCreador.filter((f) => f.estado === 'activa');
+    const piezasCreador = creadorAct.reduce((a, f) => a + f.cantidad, 0);
+    const valorCreador = creadorAct.reduce((a, f) => a + Number(f.valor_referencia || 0), 0);
     $('#kpis').innerHTML = `
       <div class="kpi azul"><span>Ventas</span><b>${entero(ventas)}</b></div>
       <div class="kpi menta"><span>Piezas vendidas</span><b>${entero(piezas)}</b></div>
       <div class="kpi crema"><span>Ingresos (precio de lista)</span><b>${dinero(ingresos)}</b></div>
-      <div class="kpi frambuesa"><span>Canceladas (${dinero(montoCanc)})</span><b>${entero(canceladas)}</b></div>`;
+      <div class="kpi frambuesa"><span>Canceladas (${dinero(montoCanc)})</span><b>${entero(canceladas)}</b></div>
+      ${creadorAct.length ? `<div class="kpi crema-borde"><span>Piezas a creadores (valor ${dinero(valorCreador)})</span><b>${entero(piezasCreador)}</b></div>` : ''}`;
 
     const base = $('#f-estado').value === 'cancelada' ? filas : activas;
     const colsPS = [{ t: 'Producto', k: 'producto' }, { t: 'Sabor', k: 'sabor' }, { t: 'Piezas', k: 'piezas', num: true, f: (g) => entero(g.piezas) }, { t: 'Ingresos', num: true, f: (g) => dinero(g.ingresos) }];
@@ -213,19 +230,39 @@
     const colsP = [{ t: 'Punto', k: 'punto' }, { t: 'Ventas', num: true, f: (g) => entero(g.ventas) }, { t: 'Piezas', num: true, f: (g) => entero(g.piezas) }, { t: 'Ingresos', num: true, f: (g) => dinero(g.ingresos) }];
     $('#t-punto').innerHTML = tabla(colsP, agrupar(base, ['punto']));
     const colsM = [{ t: 'Método', k: 'metodo_pago' }, { t: 'Ventas', num: true, f: (g) => entero(g.ventas) }, { t: 'Piezas', num: true, f: (g) => entero(g.piezas) }, { t: 'Ingresos', num: true, f: (g) => dinero(g.ingresos) }];
-    $('#t-metodo').innerHTML = tabla(colsM, agrupar(base, ['metodo_pago']));
+    const conTipo = base.filter((f) => f.metodo_pago_id === 'tarjeta' && f.tipo_tarjeta_nombre);
+    const colsT = [{ t: 'Tarjeta', k: 'tipo_tarjeta_nombre' }, { t: 'Ventas', num: true, f: (g) => entero(g.ventas) }, { t: 'Piezas', num: true, f: (g) => entero(g.piezas) }, { t: 'Ingresos', num: true, f: (g) => dinero(g.ingresos) }];
+    $('#t-metodo').innerHTML = tabla(colsM, agrupar(base, ['metodo_pago'])) +
+      (conTipo.length ? `<h3 class="subtitulo-tabla">Tarjeta por tipo (Artz)</h3>${tabla(colsT, agrupar(conTipo, ['tipo_tarjeta_nombre']))}` : '');
+
+    // Pedidos de creadores, uno por renglón
+    const porPedido = new Map();
+    for (const f of filasCreador) {
+      const g = porPedido.get(f.venta_id) || { ...f, productos: [], piezas: 0, valor: 0, _clase: f.estado === 'cancelada' ? 'cancelada' : '' };
+      g.productos.push(`${f.cantidad} ${f.producto} ${f.sabor}`); g.piezas += f.cantidad; g.valor += Number(f.valor_referencia || 0);
+      porPedido.set(f.venta_id, g);
+    }
+    const pedidos = [...porPedido.values()];
+    const colsC = [{ t: 'Folio', k: 'folio' }, { t: 'Fecha', k: 'fecha' }, { t: 'Hora', k: 'hora' }, { t: 'Punto', k: 'punto' },
+      { t: 'Creador', k: 'creador' }, { t: 'Código', k: 'codigo_creador' }, { t: 'Atendió', k: 'empleado' },
+      { t: 'Productos', f: (g) => g.productos.join(', ') }, { t: 'Piezas', num: true, f: (g) => entero(g.piezas) },
+      { t: 'Valor de lista', num: true, f: (g) => dinero(g.valor) }, { t: 'Estado', k: 'estado' }];
+    const pAct = pedidos.filter((g) => g.estado === 'activa');
+    $('#t-creadores').innerHTML = pedidos.length
+      ? tabla(colsC, pedidos, ['Total', '', '', '', '', '', '', '', entero(pAct.reduce((a, g) => a + g.piezas, 0)), dinero(pAct.reduce((a, g) => a + g.valor, 0)), ''])
+      : '<p class="vacio">Sin pedidos de creadores en este periodo.</p>';
 
     const LIM = 500;
-    const det = filas.slice(0, LIM).map((f) => ({ ...f, _clase: f.estado === 'cancelada' ? 'cancelada' : '' }));
+    const det = todas.slice(0, LIM).map((f) => ({ ...f, _clase: f.estado === 'cancelada' ? 'cancelada' : '' }));
     const colsD = [
       { t: 'Folio', k: 'folio' }, { t: 'Fecha', k: 'fecha' }, { t: 'Hora', k: 'hora' }, { t: 'Punto', k: 'punto' },
       { t: 'Empleado', k: 'empleado' }, { t: 'Producto', k: 'producto' }, { t: 'Sabor', k: 'sabor' },
       { t: 'Cant.', k: 'cantidad', num: true }, { t: 'Precio', num: true, f: (f) => dinero(f.precio_unitario) },
-      { t: 'Importe', num: true, f: (f) => dinero(f.importe) }, { t: 'Pago', k: 'metodo_pago' }, { t: 'Estado', k: 'estado' },
+      { t: 'Importe', num: true, f: (f) => dinero(f.importe) }, { t: 'Pago', f: pagoTexto }, { t: 'Estado', k: 'estado' },
       { t: 'Motivo de cancelación', f: (f) => f.estado === 'cancelada' ? [f.motivo_cancelacion || '(sin motivo)', f.cancelada_por, f.cancelada_en].filter(Boolean).join(' - ') : '' },
       { t: '', html: (f) => f.estado === 'activa' ? `<button class="btn btn-secundario" data-cancelar="${esc(f.venta_id)}" data-folio="${f.folio}">Cancelar</button>` : '' }
     ];
-    $('#t-detalle').innerHTML = tabla(colsD, det) + (filas.length > LIM ? `<p class="nota">Se muestran ${LIM} de ${entero(filas.length)} renglones. La descarga de Excel incluye todos.</p>` : '');
+    $('#t-detalle').innerHTML = tabla(colsD, det) + (todas.length > LIM ? `<p class="nota">Se muestran ${LIM} de ${entero(todas.length)} renglones. La descarga de Excel incluye todos.</p>` : '');
   }
 
   $('#b-consultar').addEventListener('click', consultar);
@@ -234,7 +271,7 @@
 
   $('#t-detalle').addEventListener('click', async (ev) => {
     const b = ev.target.closest('[data-cancelar]'); if (!b) return;
-    const motivo = await pedirMotivo(`¿Cancelar la venta #${b.dataset.folio} completa? Quedará registrada como cancelada.`);
+    const motivo = await pedirMotivo(`¿Cancelar la venta #${b.dataset.folio} completa? Quedará registrada como cancelada y sus piezas regresan al inventario.`);
     if (!motivo) return;
     const { error } = await sb.rpc('cancelar_venta', { p_id: b.dataset.cancelar, p_motivo: motivo });
     if (error) return aviso(error.message, 'error');
@@ -247,19 +284,26 @@
       Folio: f.folio, Fecha: f.fecha, Hora: f.hora, Punto: f.punto, Empleado: f.empleado,
       Producto: f.producto, Sabor: f.sabor, Cantidad: f.cantidad,
       'Precio unitario': Number(f.precio_unitario), Importe: Number(f.importe),
-      'Método de pago': f.metodo_pago, Estado: f.estado,
+      'Método de pago': f.metodo_pago, 'Tipo de tarjeta': f.tipo_tarjeta_nombre || '',
+      Tipo: esCreador(f) ? 'Creador de contenido (sin cobro)' : 'Venta', Creador: f.creador || '',
+      'Valor de lista': Number(f.valor_referencia || 0), Estado: f.estado,
       'Motivo de cancelación': f.motivo_cancelacion || '', 'Cancelada por': f.cancelada_por || '', 'Cancelada el': f.cancelada_en || ''
     }));
   }
   function libro(filas) {
     const wb = XLSX.utils.book_new();
-    const activas = filas.filter((f) => f.estado === 'activa');
+    const activas = filas.filter((f) => f.estado === 'activa' && !esCreador(f));
+    const creadores = filas.filter((f) => f.estado === 'activa' && esCreador(f));
     const hoja = (datos) => XLSX.utils.json_to_sheet(datos.length ? datos : [{ 'Sin datos': '' }]);
     XLSX.utils.book_append_sheet(wb, hoja(filasExcel(filas)), 'Detalle');
     XLSX.utils.book_append_sheet(wb, hoja(agrupar(activas, ['producto', 'sabor']).map((g) => ({ Producto: g.producto, Sabor: g.sabor, Piezas: g.piezas, Ingresos: g.ingresos }))), 'Producto y sabor');
     XLSX.utils.book_append_sheet(wb, hoja(agrupar(activas, ['fecha', 'punto']).map((g) => ({ Fecha: g.fecha, Punto: g.punto, Ventas: g.ventas, Piezas: g.piezas, Ingresos: g.ingresos }))
       .sort((a, b) => a.Fecha.localeCompare(b.Fecha) || a.Punto.localeCompare(b.Punto))), 'Día y punto');
     XLSX.utils.book_append_sheet(wb, hoja(agrupar(activas, ['metodo_pago']).map((g) => ({ 'Método de pago': g.metodo_pago, Ventas: g.ventas, Piezas: g.piezas, Ingresos: g.ingresos }))), 'Método de pago');
+    XLSX.utils.book_append_sheet(wb, hoja(agrupar(activas.filter((f) => f.metodo_pago_id === 'tarjeta' && f.tipo_tarjeta_nombre), ['punto', 'tipo_tarjeta_nombre'])
+      .map((g) => ({ Punto: g.punto, 'Tipo de tarjeta': g.tipo_tarjeta_nombre, Ventas: g.ventas, Piezas: g.piezas, Ingresos: g.ingresos }))), 'Tipo de tarjeta');
+    XLSX.utils.book_append_sheet(wb, hoja(creadores.map((f) => ({ Folio: f.folio, Fecha: f.fecha, Hora: f.hora, Punto: f.punto, Creador: f.creador || '',
+      'Código': f.codigo_creador || '', 'Atendió': f.empleado, Producto: f.producto, Sabor: f.sabor, Piezas: f.cantidad, 'Valor de lista': Number(f.valor_referencia || 0) }))), 'Creadores');
     return wb;
   }
   $('#b-excel').addEventListener('click', () => {
@@ -424,33 +468,102 @@
   // =====================================================================
   // Inventario
   // =====================================================================
-  D.inventario = [];
+  D.inventario = []; D.cierres = []; D.mermas = [];
   async function consultarInventario() {
     const b = $('#i-consultar'); b.disabled = true; b.textContent = 'Consultando…';
-    const { data, error } = await sb.rpc('reporte_inventario', {
-      p_desde: $('#i-desde').value || hoyCDMX(), p_hasta: $('#i-hasta').value || hoyCDMX(), p_punto: $('#i-punto').value || null
-    });
+    const desde = $('#i-desde').value || hoyCDMX(), hasta = $('#i-hasta').value || hoyCDMX(), punto = $('#i-punto').value || null;
+    const filtrar = (q) => { q = q.gte('fecha', desde).lte('fecha', hasta); return punto ? q.eq('punto_id', punto) : q; };
+    const [inv, cie, mer] = await Promise.all([
+      sb.rpc('reporte_inventario', { p_desde: desde, p_hasta: hasta, p_punto: punto }),
+      filtrar(sb.from('v_cierres').select('*')).order('fecha', { ascending: false }).order('hora', { ascending: false }),
+      filtrar(sb.from('v_mermas').select('*')).order('fecha', { ascending: false }).order('hora', { ascending: false })
+    ]);
     b.disabled = false; b.textContent = 'Consultar';
-    if (error) { aviso('Error: ' + error.message, 'error'); return; }
-    D.inventario = data || [];
+    const err = [inv, cie, mer].find((r) => r.error);
+    if (err) { aviso('Error: ' + err.error.message, 'error'); return; }
+    D.inventario = inv.data || []; D.cierres = cie.data || []; D.mermas = mer.data || [];
     const cols = [
       { t: 'Fecha', k: 'fecha' }, { t: 'Carrito', k: 'punto' }, { t: 'Producto', k: 'producto' }, { t: 'Sabor', k: 'sabor' },
       { t: 'Inicial', k: 'inicial', num: true }, { t: 'Llegó', k: 'resurtido', num: true }, { t: 'Ajustes', k: 'ajustes', num: true },
-      { t: 'Vendido', k: 'vendido', num: true },
+      { t: 'Merma', k: 'mermas', num: true }, { t: 'Vendido', k: 'vendido', num: true }, { t: 'Creadores', k: 'creadores', num: true },
       { t: 'Quedan', num: true, html: (f) => f.quedan < 0 ? `<b style="color:var(--frambuesa)">${f.quedan} (revisar)</b>` : String(f.quedan) }
     ];
     const suma = (k) => entero(D.inventario.reduce((a, f) => a + f[k], 0));
     $('#i-tabla').innerHTML = D.inventario.length
-      ? tabla(cols, D.inventario, ['Total', '', '', '', suma('inicial'), suma('resurtido'), suma('ajustes'), suma('vendido'), suma('quedan')])
+      ? tabla(cols, D.inventario, ['Total', '', '', '', suma('inicial'), suma('resurtido'), suma('ajustes'), suma('mermas'), suma('vendido'), suma('creadores'), suma('quedan')])
       : '<p class="vacio">No hay inventario registrado en esas fechas.</p>';
+
+    const colsC = [{ t: 'Fecha', k: 'fecha' }, { t: 'Hora', k: 'hora' }, { t: 'Carrito', k: 'punto' }, { t: 'Cerró', k: 'empleado' },
+      { t: 'Según la app', k: 'piezas_esperadas', num: true }, { t: 'Contaron', k: 'piezas_contadas', num: true },
+      { t: '¿Cuadró?', html: (f) => f.cuadra ? 'Sí' : '<b style="color:var(--frambuesa)">No</b>' },
+      { t: 'Diferencias', f: (f) => f.diferencias || '' }, { t: 'Nota', f: (f) => f.nota || '' }];
+    $('#i-cierres').innerHTML = D.cierres.length ? tabla(colsC, D.cierres) : '<p class="vacio">Sin cierres en esas fechas.</p>';
+
+    const colsM = [{ t: 'Fecha', k: 'fecha' }, { t: 'Hora', k: 'hora' }, { t: 'Carrito', k: 'punto' }, { t: 'Producto', k: 'producto' },
+      { t: 'Sabor', k: 'sabor' }, { t: 'Piezas', k: 'cantidad', num: true }, { t: 'Valor de lista', num: true, f: (f) => dinero(f.valor_referencia) },
+      { t: 'Motivo', k: 'nota' }, { t: 'Registró', k: 'empleado' }];
+    $('#i-mermas').innerHTML = D.mermas.length
+      ? tabla(colsM, D.mermas, ['Total', '', '', '', '', entero(D.mermas.reduce((a, f) => a + f.cantidad, 0)), dinero(D.mermas.reduce((a, f) => a + Number(f.valor_referencia), 0)), '', ''])
+      : '<p class="vacio">Sin mermas en esas fechas.</p>';
   }
   $('#i-consultar').addEventListener('click', consultarInventario);
   $('#i-excel').addEventListener('click', () => {
     const wb = XLSX.utils.book_new();
-    const datos = D.inventario.map((f) => ({ Fecha: f.fecha, Carrito: f.punto, Producto: f.producto, Sabor: f.sabor,
-      Inicial: f.inicial, 'Llegó': f.resurtido, Ajustes: f.ajustes, Vendido: f.vendido, Quedan: f.quedan }));
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(datos.length ? datos : [{ 'Sin datos': '' }]), 'Inventario');
+    const hoja = (datos) => XLSX.utils.json_to_sheet(datos.length ? datos : [{ 'Sin datos': '' }]);
+    XLSX.utils.book_append_sheet(wb, hoja(D.inventario.map((f) => ({ Fecha: f.fecha, Carrito: f.punto, Producto: f.producto, Sabor: f.sabor,
+      Inicial: f.inicial, 'Llegó': f.resurtido, Ajustes: f.ajustes, Merma: f.mermas, Vendido: f.vendido, Creadores: f.creadores, Quedan: f.quedan }))), 'Inventario');
+    XLSX.utils.book_append_sheet(wb, hoja(D.cierres.map((f) => ({ Fecha: f.fecha, Hora: f.hora, Carrito: f.punto, 'Cerró': f.empleado,
+      'Según la app': f.piezas_esperadas, Contaron: f.piezas_contadas, 'Cuadró': f.cuadra ? 'Sí' : 'No', Diferencias: f.diferencias || '', Nota: f.nota || '' }))), 'Cierres');
+    XLSX.utils.book_append_sheet(wb, hoja(D.mermas.map((f) => ({ Fecha: f.fecha, Hora: f.hora, Carrito: f.punto, Producto: f.producto, Sabor: f.sabor,
+      Piezas: f.cantidad, 'Valor de lista': Number(f.valor_referencia), Motivo: f.nota, 'Registró': f.empleado }))), 'Mermas');
     XLSX.writeFile(wb, `inventario_pdc_${$('#i-desde').value}_a_${$('#i-hasta').value}.xlsx`);
+  });
+
+  // =====================================================================
+  // Creadores de contenido: códigos de un solo uso
+  // =====================================================================
+  const masDias = (n) => { const d = new Date(hoyCDMX() + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
+  async function cargarCodigos() {
+    if (!$('#g-vence').value) $('#g-vence').value = masDias(7);
+    $('#g-vence').min = hoyCDMX();
+    const { data, error } = await sb.from('v_codigos_creador').select('*').order('creado_en', { ascending: false }).limit(500);
+    if (error) return aviso('Error: ' + error.message, 'error');
+    const cols = [
+      { t: 'Código', html: (f) => `<b class="codigo-tabla">${esc(f.codigo)}</b>` }, { t: 'Creador', k: 'creador' }, { t: 'Punto', k: 'punto' },
+      { t: 'Sirve hasta', k: 'vence' }, { t: 'Estado', html: (f) => `<span class="estado-codigo ${esc(f.estado.toLowerCase())}">${esc(f.estado)}</span>` },
+      { t: 'Usado', f: (f) => f.usado ? `${f.usado}${f.folio ? ' (folio ' + f.folio + (f.estado_venta === 'cancelada' ? ', cancelado' : '') + ')' : ''}` : '' },
+      { t: 'Productos', f: (f) => f.productos || '' }, { t: 'Valor de lista', num: true, f: (f) => f.piezas ? dinero(f.valor_referencia) : '' },
+      { t: 'Notas', f: (f) => f.notas || '' }, { t: 'Creado', k: 'creado' },
+      { t: '', html: (f) => f.estado === 'Disponible' ? `<button class="btn btn-secundario" data-cancelar-codigo="${f.id}" data-codigo="${esc(f.codigo)}">Cancelar</button>` : '' }
+    ];
+    $('#g-tabla').innerHTML = (data || []).length ? tabla(cols, data) : '<p class="vacio">Todavía no hay códigos.</p>';
+  }
+  $('#g-form').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const b = $('#g-generar'); b.disabled = true;
+    const { data, error } = await sb.rpc('generar_codigo_creador', {
+      p_punto: $('#g-punto').value, p_creador: $('#g-creador').value.trim(), p_notas: $('#g-notas').value.trim() || null, p_vence: $('#g-vence').value
+    });
+    b.disabled = false;
+    if (error) return aviso(error.message, 'error');
+    const punto = (D.puntos.find((p) => p.id === $('#g-punto').value) || {}).nombre || '';
+    $('#g-resultado').innerHTML = `<div><span>Código para ${esc($('#g-creador').value.trim())}</span>
+        <b class="titulo">${esc(data)}</b><span>Solo en ${esc(punto)}, una vez, hasta el ${esc($('#g-vence').value)}</span></div>
+      <button class="btn btn-secundario" id="g-copiar" data-c="${esc(data)}">Copiar código</button>`;
+    $('#g-resultado').hidden = false;
+    $('#g-creador').value = ''; $('#g-notas').value = '';
+    aviso('Código generado'); cargarCodigos();
+  });
+  $('#g-resultado').addEventListener('click', async (ev) => {
+    const b = ev.target.closest('#g-copiar'); if (!b) return;
+    try { await navigator.clipboard.writeText(b.dataset.c); aviso('Código copiado'); } catch { aviso('No se pudo copiar; escríbelo a mano.', 'error'); }
+  });
+  $('#g-tabla').addEventListener('click', async (ev) => {
+    const b = ev.target.closest('[data-cancelar-codigo]'); if (!b) return;
+    if (!await preguntar(`¿Cancelar el código ${b.dataset.codigo}? Ya no servirá en el punto.`, 'Cancelar código', 'No')) return;
+    const { error } = await sb.rpc('cancelar_codigo_creador', { p_id: Number(b.dataset.cancelarCodigo) });
+    if (error) return aviso(error.message, 'error');
+    aviso('Código cancelado'); cargarCodigos();
   });
 
   iniciar();

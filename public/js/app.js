@@ -51,6 +51,8 @@
     cancelaciones: LS.get(K.canc, []), // cancelaciones con motivo que esperan internet
     productoAbierto: null,
     metodo: null,
+    tipoTarjeta: null,  // credito | debito | amex (solo puntos que lo piden)
+    creador: false,     // pedido de creador de contenido (sin cobro)
     guardando: false,
     sincronizando: false
   };
@@ -92,21 +94,22 @@
     });
   }
 
-  // Pide el motivo de una cancelación; devuelve el texto o null si se arrepiente
-  function pedirMotivo(titulo) {
+  // Ventana con texto obligatorio; devuelve el texto o null si se arrepiente
+  function pedirTexto({ titulo, ayuda = '', extra = '', placeholder = '', si = 'Guardar', no = 'Cancelar', peligro = false, min = 3 }) {
     return new Promise((resolve) => {
       const f = document.createElement('div');
       f.className = 'fondo-modal';
       f.innerHTML = `<div class="hoja" role="dialog" aria-modal="true">
           <div class="hoja-cabecera"><h2 class="titulo">${esc(titulo)}</h2>
-            <div class="ayuda">Escribe por qué se cancela. Es obligatorio.</div></div>
-          <textarea class="motivo" maxlength="300" rows="3" placeholder="Ej. El cliente cambió de sabor"></textarea>
+            ${ayuda ? `<div class="ayuda">${esc(ayuda)}</div>` : ''}</div>
+          ${extra}
+          <textarea class="motivo" maxlength="300" rows="3" placeholder="${esc(placeholder)}"></textarea>
           <div class="botones-hoja">
-            <button class="btn btn-peligro btn-bloque" data-r="1" disabled>Cancelar venta</button>
-            <button class="btn btn-secundario btn-bloque" data-r="0">No cancelar</button>
+            <button class="btn ${peligro ? 'btn-peligro' : 'btn-primario'} btn-bloque" data-r="1" disabled>${esc(si)}</button>
+            <button class="btn btn-secundario btn-bloque" data-r="0">${esc(no)}</button>
           </div></div>`;
       const ta = f.querySelector('textarea'); const ok = f.querySelector('[data-r="1"]');
-      ta.addEventListener('input', () => { ok.disabled = ta.value.trim().length < 3; });
+      ta.addEventListener('input', () => { ok.disabled = ta.value.trim().length < min; });
       f.addEventListener('click', (ev) => {
         const b = ev.target.closest('[data-r]');
         if (!b && ev.target !== f) return;
@@ -115,6 +118,30 @@
       });
       document.body.appendChild(f);
       setTimeout(() => ta.focus(), 60);
+    });
+  }
+  // Pide el motivo de una cancelación
+  const pedirMotivo = (titulo) => pedirTexto({
+    titulo, ayuda: 'Escribe por qué se cancela. Es obligatorio.', placeholder: 'Ej. El cliente cambió de sabor',
+    si: 'Cancelar venta', no: 'No cancelar', peligro: true
+  });
+
+  // Ventana con varias opciones; devuelve el valor elegido o null
+  function elegir(titulo, opciones, ayuda = '') {
+    return new Promise((resolve) => {
+      const f = document.createElement('div');
+      f.className = 'fondo-modal';
+      f.innerHTML = `<div class="hoja" role="dialog" aria-modal="true">
+          <div class="hoja-cabecera"><h2 class="titulo">${esc(titulo)}</h2>${ayuda ? `<div class="ayuda">${esc(ayuda)}</div>` : ''}</div>
+          <div class="botones-hoja">
+            ${opciones.map((o) => `<button class="btn ${o.clase || 'btn-primario'} btn-bloque" data-v="${esc(o.valor)}">${esc(o.texto)}</button>`).join('')}
+          </div></div>`;
+      f.addEventListener('click', (ev) => {
+        const b = ev.target.closest('[data-v]');
+        if (!b && ev.target !== f) return;
+        f.remove(); resolve(b && b.dataset.v !== '' ? b.dataset.v : null);
+      });
+      document.body.appendChild(f);
     });
   }
 
@@ -279,15 +306,18 @@
   function pintarProductos() {
     if (!E.catalogo) return;
     $('#b-agotados').textContent = usaInv() ? 'Inventario' : 'Agotados';
+    $('#b-cambiar').textContent = E.catalogo.config && E.catalogo.config.cierre && usaInv() ? 'Terminar turno' : 'Cambiar turno';
     $('#productos').innerHTML = E.catalogo.productos.map((p) => {
       const n = piezasDe(p.id);
       const foto = C.fotos[p.id] || C.fotoGenerica;
       const color = C.colores[p.id] || 'azul';
-      return `<button class="producto a-${color}" data-pid="${p.id}">
+      const todoAgotado = p.sabores.length && p.sabores.every((s) => estaAgotado(p, s));
+      return `<button class="producto a-${color} ${todoAgotado ? 'producto-agotado' : ''}" data-pid="${p.id}" ${todoAgotado ? 'disabled' : ''}>
           <div class="foto"><img src="${esc(foto)}" alt="" loading="lazy"></div>
           <span class="precio">${pesos(p.precio)}</span>
           <div class="nombre titulo">${esc(p.nombre)}</div>
           ${n ? `<span class="contador" aria-label="${n} en esta venta">${n}</span>` : ''}
+          ${todoAgotado ? '<span class="sello-agotado">Agotado</span>' : ''}
         </button>`;
     }).join('');
   }
@@ -298,7 +328,7 @@
     if (!p.sabores.length) return aviso('Este producto no tiene sabores configurados', 'error');
     if (p.sabores.length === 1) {
       const s = p.sabores[0];
-      if (estaAgotado(p, s)) return usaInv() ? abrirAjuste(p, s, 'reactivar') : aviso(`${p.nombre}: agotado hoy`, 'error');
+      if (estaAgotado(p, s)) return aviso(usaInv() ? `${p.nombre}: agotado. Si llegó más, regístralo en Inventario.` : `${p.nombre}: agotado hoy`, 'error');
       if (!puedeAgregar(p, s)) return aviso(`Solo quedan ${disponibles(p, s)} de ${p.nombre}`, 'error');
       agregar(p.id, s.id);
       aviso(`+1 ${p.nombre}`);
@@ -339,7 +369,7 @@
       const d = disponibles(p, s);
       const quedan = !ag && d !== null ? `<span class="quedan">quedan ${d - n}</span>` : '';
       return `<div class="fila-sabor">
-          <button class="sabor ${n ? 'con-cantidad' : ''} ${ag ? 'agotado' : ''} ${ag && usaInv() ? 'reactivable' : ''}" data-sid="${s.id}">
+          <button class="sabor ${n ? 'con-cantidad' : ''} ${ag ? 'agotado' : ''}" data-sid="${s.id}" ${ag ? 'disabled' : ''}>
             ${esc(s.nombre)}${n ? `<span class="num">${n}</span>` : ''}${quedan}
           </button>
           ${n ? `<button class="sabor-quitar" data-quitar="${s.id}">− Quitar 1</button>` : ''}
@@ -352,7 +382,7 @@
     if (q) { quitar(p.id, Number(q.dataset.quitar)); return pintarSabores(); }
     const b = ev.target.closest('.sabor'); if (!b) return;
     const s = p.sabores.find((x) => x.id === Number(b.dataset.sid)); if (!s) return;
-    if (estaAgotado(p, s)) { if (usaInv()) abrirAjuste(p, s, 'reactivar'); return; }
+    if (estaAgotado(p, s)) return;
     if (!puedeAgregar(p, s)) return aviso(`Solo quedan ${disponibles(p, s)} de ${s.nombre}`, 'error');
     agregar(p.id, s.id); pintarSabores();
   });
@@ -393,20 +423,40 @@
   $('#r-lineas').addEventListener('click', alQuitarLinea);
 
   // ---------- Resumen y método de pago ----------
+  const pideTipoTarjeta = () => !!(E.catalogo && E.catalogo.config && E.catalogo.config.tipo_tarjeta);
+  const faltaTipoTarjeta = () => pideTipoTarjeta() && E.metodo === 'tarjeta' && !E.tipoTarjeta;
+  const NOMBRE_TARJETA = { credito: 'crédito', debito: 'débito', amex: 'American Express' };
+  const codigoValido = () => /^[0-9]{6}$/.test($('#r-codigo').value.trim());
+
   function abrirResumen() {
     if (!totalPiezas()) return;
-    E.metodo = null;
+    E.metodo = null; E.tipoTarjeta = null; E.creador = false; $('#r-codigo').value = '';
     $('#r-lineas').innerHTML = htmlLineas();
     $('#r-metodos').innerHTML = (E.catalogo ? E.catalogo.metodos : []).map((m) =>
       `<button class="metodo ${m.id === 'tarjeta_ph' ? 'ph' : ''}" data-m="${esc(m.id)}">${esc(m.nombre)}</button>`).join('');
-    actualizarConfirmar();
+    $$('#r-tipos .metodo').forEach((x) => x.classList.remove('elegido'));
+    pintarModoResumen();
     $('#m-resumen').hidden = false;
+  }
+  function pintarModoResumen() {
+    $('#r-normal').hidden = E.creador;
+    $('#r-creador').hidden = !E.creador;
+    $('#r-tarjeta').hidden = E.creador || !(pideTipoTarjeta() && E.metodo === 'tarjeta');
+    $('#r-modo-creador').textContent = E.creador ? 'No es para creador, volver al cobro' : 'Es para un creador de contenido';
+    actualizarConfirmar();
   }
   function cerrarResumen() { $('#m-resumen').hidden = true; }
   function actualizarConfirmar() {
     const b = $('#r-confirmar');
-    b.disabled = E.guardando || !E.metodo || !totalPiezas();
-    b.textContent = E.guardando ? 'Guardando…' : (E.metodo ? 'Guardar venta' : 'Elige cómo pagó');
+    $('#r-total').classList.toggle('sin-cobro', E.creador);
+    $('#r-total b').textContent = E.creador ? 'Sin cobro' : pesos(totalDinero());
+    if (E.creador) {
+      b.disabled = E.guardando || !codigoValido() || !totalPiezas();
+      b.textContent = E.guardando ? 'Revisando código…' : (codigoValido() ? 'Registrar sin cobro' : 'Escribe el código de 6 números');
+      return;
+    }
+    b.disabled = E.guardando || !E.metodo || faltaTipoTarjeta() || !totalPiezas();
+    b.textContent = E.guardando ? 'Guardando…' : (!E.metodo ? 'Elige cómo pagó' : faltaTipoTarjeta() ? 'Elige qué tarjeta' : 'Guardar venta');
   }
   $('#t-continuar').addEventListener('click', abrirResumen);
   $('#i-continuar').addEventListener('click', abrirResumen);
@@ -415,23 +465,44 @@
   $('#r-metodos').addEventListener('click', (ev) => {
     const b = ev.target.closest('.metodo'); if (!b) return;
     E.metodo = b.dataset.m;
+    if (E.metodo !== 'tarjeta') { E.tipoTarjeta = null; $$('#r-tipos .metodo').forEach((x) => x.classList.remove('elegido')); }
     $$('#r-metodos .metodo').forEach((x) => x.classList.toggle('elegido', x === b));
+    pintarModoResumen();
+  });
+  $('#r-tipos').addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-t]'); if (!b) return;
+    E.tipoTarjeta = b.dataset.t;
+    $$('#r-tipos .metodo').forEach((x) => x.classList.toggle('elegido', x === b));
+    actualizarConfirmar();
+  });
+  $('#r-modo-creador').addEventListener('click', () => {
+    if (E.guardando) return;
+    E.creador = !E.creador;
+    pintarModoResumen();
+    if (E.creador) setTimeout(() => $('#r-codigo').focus(), 60);
+  });
+  $('#r-codigo').addEventListener('input', () => {
+    const v = $('#r-codigo').value.replace(/[^0-9]/g, '').slice(0, 6);
+    if (v !== $('#r-codigo').value) $('#r-codigo').value = v;
     actualizarConfirmar();
   });
   $('#r-confirmar').addEventListener('click', confirmarVenta);
 
   async function confirmarVenta() {
-    if (E.guardando || !E.metodo || !totalPiezas()) return;   // evita doble toque
+    if (E.creador) return confirmarCreador();
+    if (E.guardando || !E.metodo || faltaTipoTarjeta() || !totalPiezas()) return;   // evita doble toque
     E.guardando = true; actualizarConfirmar();
 
     const metodo = E.catalogo.metodos.find((m) => m.id === E.metodo);
+    const tipoTarjeta = E.metodo === 'tarjeta' && pideTipoTarjeta() ? E.tipoTarjeta : null;
     const venta = {
       id: uuid(),
       empleado_id: E.turno.empleado_id,
       empleado: E.turno.nombre,
       punto: E.ctx.punto_id,
       metodo: E.metodo,
-      metodo_nombre: metodo ? metodo.nombre : E.metodo,
+      tipo_tarjeta: tipoTarjeta,
+      metodo_nombre: (metodo ? metodo.nombre : E.metodo) + (tipoTarjeta ? ' ' + NOMBRE_TARJETA[tipoTarjeta] : ''),
       fecha: new Date().toISOString(),
       items: E.ticket.map((l) => {
         const { producto, sabor } = buscar(l.producto_id, l.sabor_id);
@@ -447,7 +518,7 @@
     // 2) Se envía a la base de datos.
     const r = await enviar(venta);
 
-    E.guardando = false; E.metodo = null;
+    E.guardando = false; E.metodo = null; E.tipoTarjeta = null;
     cerrarResumen(); pintarProductos(); pintarTicket(); pintarPendientes();
     const piezas = venta.items.reduce((a, i) => a + i.cantidad, 0);
     const txtPiezas = `${piezas} ${piezas === 1 ? 'pieza' : 'piezas'} - ${pesos(totalVenta)} - ${venta.metodo_nombre}`;
@@ -455,6 +526,30 @@
     if (r.ok) confirmacion('ok', `#${r.folio}`, 'Venta guardada', txtPiezas);
     else if (r.rechazada) aviso('No se guardó: ' + r.mensaje + '. Revísala en "Ventas de hoy".', 'error');
     else confirmacion('pendiente', 'Sin internet', 'Venta guardada en este dispositivo', 'Se enviará sola cuando vuelva la conexión.');
+  }
+
+  // Pedido de creador de contenido: necesita internet para validar el código (no se guarda en la cola)
+  async function confirmarCreador() {
+    if (E.guardando || !codigoValido() || !totalPiezas()) return;
+    E.guardando = true; actualizarConfirmar();
+    const items = E.ticket.map((l) => ({ producto_id: l.producto_id, sabor_id: l.sabor_id, cantidad: l.cantidad }));
+    const piezas = items.reduce((a, i) => a + i.cantidad, 0);
+    let res;
+    try {
+      res = await sb.rpc('registrar_venta', {
+        p_id: uuid(), p_empleado_id: E.turno.empleado_id, p_metodo: null, p_fecha: new Date().toISOString(),
+        p_items: items, p_tipo_tarjeta: null, p_codigo: $('#r-codigo').value.trim()
+      });
+    } catch (e) { res = { error: { message: String(e) }, status: 0 }; }
+    E.guardando = false;
+    if (res.error) {
+      actualizarConfirmar();
+      return aviso(esErrorDeRed(res.error, res.status) ? 'Sin internet. El pedido de creador necesita conexión para revisar el código.' : res.error.message, 'error');
+    }
+    E.ticket = []; guardarTicket(); E.creador = false;
+    cerrarResumen(); pintarProductos(); pintarTicket();
+    cargarCatalogo();
+    confirmacion('ok', `#${res.data}`, 'Pedido de creador registrado', `${piezas} ${piezas === 1 ? 'pieza' : 'piezas'} - sin cobro`);
   }
 
   async function enviar(venta) {
@@ -465,6 +560,8 @@
       res = await sb.rpc('registrar_venta', {
         p_id: venta.id, p_empleado_id: venta.empleado_id, p_metodo: venta.metodo,
         p_fecha: venta.fecha,
+        // '-' = venta guardada con la versión anterior de la app (no preguntaba el tipo de tarjeta)
+        p_tipo_tarjeta: 'tipo_tarjeta' in venta ? venta.tipo_tarjeta : '-',
         p_items: venta.items.map((i) => ({ producto_id: i.producto_id, sabor_id: i.sabor_id, cantidad: i.cantidad }))
       }).abortSignal(ctrl.signal);
     } catch (e) {
@@ -544,13 +641,28 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden) sincronizar(); });
 
   // ---------- Barra superior ----------
-  $('#b-cambiar').addEventListener('click', async () => {
-    const msg = E.ticket.length
-      ? `Hay una venta a medias. ¿Terminar el turno de ${E.turno.nombre} y descartarla?`
-      : `¿Terminar el turno de ${E.turno.nombre}?`;
-    if (!await preguntar(msg, 'Terminar turno', 'Cancelar', !!E.ticket.length)) return;
+  function terminarTurno() {
     E.ticket = []; guardarTicket(); E.turno = null; LS.del(K.turno);
     mostrarPin();
+  }
+  $('#b-cambiar').addEventListener('click', async () => {
+    const conCierre = !!(E.catalogo && E.catalogo.config && E.catalogo.config.cierre) && usaInv();
+    if (!conCierre) {
+      const msg = E.ticket.length
+        ? `Hay una venta a medias. ¿Terminar el turno de ${E.turno.nombre} y descartarla?`
+        : `¿Terminar el turno de ${E.turno.nombre}?`;
+      if (!await preguntar(msg, 'Terminar turno', 'Cancelar', !!E.ticket.length)) return;
+      return terminarTurno();
+    }
+    const r = await elegir(`¿Qué quieres hacer, ${E.turno.nombre}?`, [
+      { valor: 'turno', texto: 'Cambiar de turno' },
+      { valor: 'cerrar', texto: 'Cerrar por hoy', clase: 'btn-oscuro' },
+      { valor: '', texto: 'Volver', clase: 'btn-secundario' }
+    ], E.ticket.length ? 'Hay una venta a medias: se va a descartar.' : 'Cerrar por hoy pide el inventario de cierre.');
+    if (!r) return;
+    if (r === 'turno') return terminarTurno();
+    if (E.ticket.length) { E.ticket = []; guardarTicket(); pintarTicket(); pintarProductos(); }
+    iniciarCierre();
   });
   $('#b-hoy').addEventListener('click', abrirHoy);
   $('#b-agotados').addEventListener('click', () => (usaInv() ? abrirStock() : abrirAgotados()));
@@ -568,7 +680,8 @@
     const hoy = hoyCDMX();
     const locales = E.cola.filter((v) => fechaCDMX(new Date(v.fecha)) === hoy && v.punto === E.ctx.punto_id);
 
-    const activas = servidor.filter((v) => v.estado === 'activa');
+    // Los pedidos de creador no cuentan como venta (no se cobraron)
+    const activas = servidor.filter((v) => v.estado === 'activa' && v.tipo !== 'creador');
     const piezasServ = activas.reduce((a, v) => a + (v.items || []).reduce((b, i) => b + i.cantidad, 0), 0);
     const vigentesLoc = locales.filter((v) => !v.error && !v.cancelar);
     const piezasLoc = vigentesLoc.reduce((a, v) => a + v.items.reduce((b, i) => b + i.cantidad, 0), 0);
@@ -604,6 +717,7 @@
             <span class="folio">#${v.folio}</span>
             <span class="quien">${esc(v.hora)} h, ${esc(v.empleado)}, ${esc(String(v.metodo).toLowerCase())}</span>
             ${v.estado === 'cancelada' ? `<span class="chip rojo">Cancelada${v.cancelada_hora ? ' ' + esc(v.cancelada_hora) + ' h' : ''}</span>` : ''}
+            ${v.tipo === 'creador' ? '<span class="chip">Sin cobro</span>' : ''}
           </div>
           <ul>${(v.items || []).map((i) => `<li>${i.cantidad} ${esc(i.producto)}, ${esc(i.sabor)}</li>`).join('')}</ul>
           ${v.estado === 'cancelada' && v.motivo ? `<p class="motivo-txt">Motivo: ${esc(v.motivo)}</p>` : ''}
@@ -688,44 +802,65 @@
   const claveK = (pid, sid) => `${pid}:${sid}`;
   const totalConteo = () => Object.values(conteo.cuentas).reduce((a, n) => a + n, 0);
 
+  const CONTEO = {
+    inicial:   { titulo: 'Inventario de hoy', txt: 'piezas contadas',
+                 ayuda: 'Antes de vender, cuenta lo que hay en el carrito. Toca cada sabor una vez por cada pieza. Lo que no cuentes quedará agotado.' },
+    resurtido: { titulo: 'Llegó más producto', txt: 'piezas que llegaron', ayuda: 'Toca cada sabor una vez por cada pieza que llegó.' },
+    merma:     { titulo: 'Marcar merma', txt: 'piezas a tirar', ayuda: 'Toca cada sabor una vez por cada pieza que se va a tirar. Después escribe por qué.' },
+    cierre:    { titulo: 'Inventario de cierre', txt: 'piezas contadas',
+                 ayuda: 'Cuenta todo lo que queda en el carrito. Toca cada sabor una vez por cada pieza. Lo que no cuentes se toma como cero.' }
+  };
   function abrirConteo(modo) {
     if (!E.catalogo) return;
     conteo.modo = modo; conteo.lote = uuid(); conteo.cuentas = {}; conteo.guardando = false;
-    $('#k-titulo').textContent = modo === 'inicial' ? 'Inventario de hoy' : 'Llegó más producto';
-    $('#k-ayuda').textContent = modo === 'inicial'
-      ? `Antes de vender, cuenta lo que hay en el carrito. Toca cada sabor una vez por cada pieza. Lo que no cuentes quedará agotado.`
-      : 'Toca cada sabor una vez por cada pieza que llegó.';
+    $('#k-titulo').textContent = CONTEO[modo].titulo;
+    $('#k-ayuda').textContent = CONTEO[modo].ayuda;
+    $('#k-txt').textContent = CONTEO[modo].txt;
     $('#k-cancelar').hidden = modo === 'inicial';
+    $('#k-cancelar').textContent = modo === 'cierre' ? 'Volver a vender' : 'Cancelar';
     pintarConteo(); mostrar('conteo');
   }
   function pintarConteo() {
+    const merma = conteo.modo === 'merma';
     $('#k-lista').innerHTML = E.catalogo.productos.map((p) => `
       <div class="conteo-producto">
         <h3 class="titulo">${esc(p.nombre)}</h3>
         <div class="sabores">${p.sabores.map((s) => {
           const n = conteo.cuentas[claveK(p.id, s.id)] || 0;
+          const d = merma ? (disponibles(p, s) || 0) : null;
+          const sinPiezas = merma && d === 0;
           return `<div class="fila-sabor">
-              <button class="sabor ${n ? 'con-cantidad' : ''}" data-k="${claveK(p.id, s.id)}">${esc(s.nombre)}${n ? `<span class="num">${n}</span>` : ''}</button>
+              <button class="sabor ${n ? 'con-cantidad' : ''} ${sinPiezas ? 'sin-piezas' : ''}" data-k="${claveK(p.id, s.id)}" ${sinPiezas ? 'disabled' : ''}>${esc(s.nombre)}${n ? `<span class="num">${n}</span>` : ''}${merma ? `<span class="quedan">${sinPiezas ? 'No hay' : `hay ${d}`}</span>` : ''}</button>
               ${n ? `<button class="sabor-quitar" data-kq="${claveK(p.id, s.id)}">− Quitar 1</button>` : ''}
             </div>`;
         }).join('')}</div>
       </div>`).join('');
     const t = totalConteo();
     $('#k-num').textContent = t;
+    $('#k-txt').textContent = t === 1 ? CONTEO[conteo.modo].txt.replace('piezas', 'pieza') : CONTEO[conteo.modo].txt;
     const b = $('#k-guardar');
-    b.disabled = conteo.guardando || (conteo.modo === 'resurtido' && !t);
-    b.textContent = conteo.guardando ? 'Guardando…' : 'Guardar';
+    b.disabled = conteo.guardando || ((conteo.modo === 'resurtido' || merma) && !t);
+    b.textContent = conteo.guardando ? 'Guardando…' : (conteo.modo === 'cierre' ? 'Cerrar el día' : merma ? 'Siguiente' : 'Guardar');
   }
   $('#k-lista').addEventListener('click', (ev) => {
     const q = ev.target.closest('[data-kq]');
     if (q) { const k = q.dataset.kq; conteo.cuentas[k] = Math.max(0, (conteo.cuentas[k] || 0) - 1); if (!conteo.cuentas[k]) delete conteo.cuentas[k]; return pintarConteo(); }
-    const b = ev.target.closest('[data-k]'); if (!b) return;
-    const k = b.dataset.k; conteo.cuentas[k] = Math.min(999, (conteo.cuentas[k] || 0) + 1);
+    const b = ev.target.closest('[data-k]'); if (!b || b.disabled) return;
+    const k = b.dataset.k;
+    if (conteo.modo === 'merma') {
+      const [pid, sid] = k.split(':').map(Number);
+      const { producto, sabor } = buscar(pid, sid);
+      const d = producto && sabor ? (disponibles(producto, sabor) || 0) : 0;
+      if ((conteo.cuentas[k] || 0) >= d) return aviso(`Solo hay ${d} de ${sabor ? sabor.nombre : 'ese sabor'}`, 'error');
+    }
+    conteo.cuentas[k] = Math.min(999, (conteo.cuentas[k] || 0) + 1);
     pintarConteo();
   });
-  $('#k-cancelar').addEventListener('click', () => { abrirStock(); });
+  $('#k-cancelar').addEventListener('click', () => { if (conteo.modo === 'cierre') abrirVenta(); else abrirStock(); });
   $('#k-guardar').addEventListener('click', async () => {
     if (conteo.guardando) return;
+    if (conteo.modo === 'merma') return guardarMerma();
+    if (conteo.modo === 'cierre') return guardarCierre();
     const t = totalConteo();
     if (conteo.modo === 'inicial' &&
         !await preguntar(`¿Guardar el inventario de hoy? Contaste ${t} ${t === 1 ? 'pieza' : 'piezas'}. Lo que no contaste quedará agotado.`, 'Sí, guardar', 'Seguir contando')) return;
@@ -750,6 +885,79 @@
     if (modo === 'inicial') abrirVenta(); else abrirStock();
   });
 
+  // ---------- Merma: piezas que se tiran, siempre con nota ----------
+  async function guardarMerma() {
+    const t = totalConteo(); if (!t) return;
+    const nota = await pedirTexto({
+      titulo: `¿Por qué se ${t === 1 ? 'tira 1 pieza' : `tiran ${t} piezas`}?`,
+      ayuda: 'Es obligatorio escribir el motivo.', placeholder: 'Ej. Se cayó, se echó a perder, llegó dañada',
+      si: 'Registrar merma', no: 'Volver'
+    });
+    if (!nota) return;
+    const items = Object.entries(conteo.cuentas).filter(([, n]) => n > 0).map(([k, n]) => {
+      const [producto_id, sabor_id] = k.split(':').map(Number); return { producto_id, sabor_id, cantidad: n };
+    });
+    conteo.guardando = true; pintarConteo();
+    const { error, status } = await sb.rpc('registrar_merma', {
+      p_lote: conteo.lote, p_items: items, p_nota: nota, p_empleado_id: E.turno.empleado_id
+    });
+    conteo.guardando = false; pintarConteo();
+    if (error) return aviso(esErrorDeRed(error, status) ? 'Sin internet: no se pudo guardar. Intenta de nuevo.' : error.message, 'error');
+    aviso(`Merma registrada: ${t} ${t === 1 ? 'pieza' : 'piezas'}`);
+    await cargarCatalogo();
+    abrirStock();
+  }
+
+  // ---------- Cierre del día: el conteo debe cuadrar o llevar nota ----------
+  async function iniciarCierre() {
+    if (E.cola.some((v) => !v.error)) await sincronizar();
+    if (E.cola.some((v) => !v.error)) return aviso('Hay ventas sin enviar. Conéctate a internet para poder cerrar.', 'error');
+    await cargarCatalogo();
+    if (!invRegistrado()) {
+      aviso('Hoy no se registró inventario de apertura, así que no hay nada que cerrar.');
+      return terminarTurno();
+    }
+    abrirConteo('cierre');
+  }
+  async function guardarCierre() {
+    conteo.guardando = true; pintarConteo();
+    await cargarCatalogo();
+    conteo.guardando = false; pintarConteo();
+    if (E.cola.some((v) => !v.error)) return aviso('Hay ventas sin enviar. Conéctate a internet para poder cerrar.', 'error');
+    const items = []; const noCuadra = [];
+    E.catalogo.productos.forEach((p) => p.sabores.forEach((s) => {
+      const contado = conteo.cuentas[claveK(p.id, s.id)] || 0;
+      const esperado = Math.max(0, Number(s.quedan) || 0);
+      items.push({ producto_id: p.id, sabor_id: s.id, contado });
+      if (contado !== esperado) noCuadra.push(`${p.nombre}, ${s.nombre}`);
+    }));
+    const t = totalConteo();
+    let nota = null;
+    if (!noCuadra.length) {
+      if (!await preguntar(`Todo cuadra: ${t} ${t === 1 ? 'pieza' : 'piezas'}. ¿Cerrar el día?`, 'Cerrar el día', 'Seguir contando')) return;
+    } else {
+      nota = await pedirTexto({
+        titulo: 'El conteo no cuadra',
+        ayuda: 'Vuelve a contar estos sabores. Si de verdad no cuadra, escribe por qué. Sin nota no se puede cerrar.',
+        extra: `<ul class="lista-nocuadra">${noCuadra.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`,
+        placeholder: 'Ej. Se regaló una pieza, una se rompió', si: 'Cerrar con esta nota', no: 'Volver a contar'
+      });
+      if (!nota) return;
+    }
+    conteo.guardando = true; pintarConteo();
+    const { error, status } = await sb.rpc('cerrar_dia', {
+      p_id: conteo.lote, p_items: items, p_nota: nota, p_empleado_id: E.turno.empleado_id
+    });
+    conteo.guardando = false; pintarConteo();
+    if (error) {
+      if (/no cuadra/i.test(error.message)) { await cargarCatalogo(); return aviso('Hubo un cambio mientras contabas. Toca "Cerrar el día" otra vez.', 'error'); }
+      return aviso(esErrorDeRed(error, status) ? 'Sin internet: no se pudo cerrar. Intenta de nuevo.' : error.message, 'error');
+    }
+    aviso('Día cerrado. ¡Gracias!');
+    E.catalogo.inventario.registrado = false;
+    terminarTurno();
+  }
+
   async function abrirStock() {
     mostrar('stock');
     if (E.catalogo) pintarStock();
@@ -772,23 +980,26 @@
       </div>`).join('');
   }
   $('#st-resurtir').addEventListener('click', () => abrirConteo('resurtido'));
+  $('#st-merma').addEventListener('click', () => {
+    if (!invRegistrado()) return aviso('Primero registra el inventario de hoy', 'error');
+    if (E.cola.some((v) => !v.error)) return aviso('Hay ventas sin enviar. Conéctate a internet para marcar merma.', 'error');
+    abrirConteo('merma');
+  });
   $('#st-lista').addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-corregir]'); if (!b) return;
     const [pid, sid] = b.dataset.corregir.split(':').map(Number);
     const { producto, sabor } = buscar(pid, sid);
-    if (producto && sabor) abrirAjuste(producto, sabor, 'corregir');
+    if (producto && sabor) abrirAjuste(producto, sabor);
   });
 
   const ajuste = { p: null, s: null, n: 0, guardando: false };
-  function abrirAjuste(p, s, modo) {
+  function abrirAjuste(p, s) {
     if (!invRegistrado()) return aviso('Primero registra el inventario de hoy', 'error');
     ajuste.p = p; ajuste.s = s; ajuste.guardando = false;
     const d = disponibles(p, s);
-    ajuste.n = modo === 'reactivar' ? 0 : (s.agotado ? 0 : (d || 0));
+    ajuste.n = s.agotado ? 0 : (d || 0);
     $('#a-titulo').textContent = `${p.nombre} - ${s.nombre}`;
-    $('#a-ayuda').textContent = modo === 'reactivar'
-      ? 'Está agotado en la app. ¿Cuántas piezas tienes de verdad? Toca + por cada una.'
-      : '¿Cuántas piezas hay de verdad en el carrito?';
+    $('#a-ayuda').textContent = '¿Cuántas piezas hay de verdad en el carrito?';
     pintarAjuste();
     $('#m-ajuste').hidden = false;
   }

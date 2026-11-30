@@ -130,7 +130,7 @@
       <div id="k-lista"></div>
     </div>
     <div class="barra-inferior siempre">
-      <div class="resumen-corto"><span class="titulo" id="k-num">0</span><span>piezas contadas</span></div>
+      <div class="resumen-corto"><span class="titulo" id="k-num">0</span><span id="k-txt">piezas contadas</span></div>
       <button class="btn btn-primario" id="k-guardar">Guardar</button>
     </div>
   </section>
@@ -142,7 +142,10 @@
         <h1 class="titulo">Inventario de hoy</h1>
         <button class="btn btn-secundario" data-ir="venta">Volver</button>
       </div>
-      <button class="btn btn-primario btn-bloque" id="st-resurtir" style="margin-bottom:8px">Llegó más producto</button>
+      <div class="acciones-stock">
+        <button class="btn btn-primario" id="st-resurtir">Llegó más producto</button>
+        <button class="btn btn-secundario" id="st-merma">Marcar merma</button>
+      </div>
       <p class="nota" style="margin:0 0 6px">Si algo no cuadra con lo que tienes en el carrito, toca <b>Corregir</b> y pon cuántas piezas hay de verdad.</p>
       <div id="st-lista"></div>
     </div>
@@ -166,8 +169,24 @@
       <div class="hoja-cabecera"><h2 class="titulo">Revisa la venta</h2></div>
       <ul class="lineas revisar-lineas" id="r-lineas"></ul>
       <div class="total-venta grande" id="r-total"><span>Total</span><b></b></div>
-      <h3 class="pregunta-pago">¿Cómo pagó?</h3>
-      <div class="metodos" id="r-metodos"></div>
+      <div id="r-normal">
+        <h3 class="pregunta-pago">¿Cómo pagó?</h3>
+        <div class="metodos" id="r-metodos"></div>
+        <div id="r-tarjeta" hidden>
+          <h3 class="pregunta-pago">¿Qué tarjeta?</h3>
+          <div class="metodos tipos-tarjeta" id="r-tipos">
+            <button class="metodo" data-t="credito">Crédito</button>
+            <button class="metodo" data-t="debito">Débito</button>
+            <button class="metodo" data-t="amex">American Express</button>
+          </div>
+        </div>
+      </div>
+      <div id="r-creador" hidden>
+        <h3 class="pregunta-pago">Código del creador de contenido</h3>
+        <input class="codigo-creador" id="r-codigo" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" placeholder="000000" aria-label="Código de 6 números">
+        <p class="nota">No se cobra. Las piezas se descuentan del inventario. El código lo da el equipo de oficina y sirve una sola vez.</p>
+      </div>
+      <button class="btn btn-texto" id="r-modo-creador">Es para un creador de contenido</button>
       <div class="botones-hoja">
         <button class="btn btn-primario btn-bloque" id="r-confirmar" disabled>Guardar venta</button>
         <button class="btn btn-secundario btn-bloque" id="r-seguir">Seguir agregando</button>
