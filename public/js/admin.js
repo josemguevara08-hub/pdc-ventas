@@ -78,15 +78,30 @@
   async function entrarPanel() {
     const { data, error } = await sb.rpc('mi_contexto');
     const ctx = data && data[0];
-    if (error || !ctx || ctx.rol !== 'admin') {
+    if (error || !ctx || !['admin', 'creadores'].includes(ctx.rol)) {
       await sb.auth.signOut({ scope: 'local' });
-      return mostrarLogin(error ? 'No hay conexión.' : 'Esta cuenta no es de administrador.');
+      return mostrarLogin(error ? 'No hay conexión.' : 'Esta cuenta no tiene acceso al panel.');
     }
     $('#v-login').hidden = true; $('#v-panel').hidden = false;
+    if (ctx.rol === 'creadores') return entrarSoloCreadores();
+    $$('#pestanas button').forEach((b) => { b.hidden = false; });
     await cargarCatalogo();
     $('#f-desde').value = hoyCDMX(); $('#f-hasta').value = hoyCDMX();
     $('#i-desde').value = hoyCDMX(); $('#i-hasta').value = hoyCDMX();
     consultar();
+  }
+
+  // Coordinación de creadores: solo ve la pestaña Creadores
+  async function entrarSoloCreadores() {
+    $$('#pestanas button').forEach((b) => { b.hidden = b.dataset.tab !== 'creadores'; });
+    $$('#pestanas button').forEach((x) => x.classList.toggle('activa', x.dataset.tab === 'creadores'));
+    $$('[data-panel]').forEach((p) => { p.hidden = p.dataset.panel !== 'creadores'; });
+    const { data, error } = await sb.from('puntos_venta').select('id,nombre,activo').order('orden');
+    if (error) return aviso('No se pudo cargar: ' + error.message, 'error');
+    D.puntos = data;
+    $('#g-punto').innerHTML = data.filter((p) => p.activo).map((p) => `<option value="${esc(p.id)}">${esc(p.nombre)}</option>`).join('');
+    $('#g-punto').value = 'artz';
+    cargarCodigos();
   }
 
   // ---------- Pestañas ----------

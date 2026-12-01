@@ -1,0 +1,5 @@
+-- 11 · Rol "creadores" (30 nov / 1 dic 2026): una persona que solo genera y cancela códigos de creador.
+-- Ver detalle aplicado en Supabase (migración 11_rol_creadores): perfiles.rol acepta 'creadores',
+-- función es_coord_creadores(), política de lectura de codigos_creador y generar/cancelar_codigo_creador
+-- aceptan admin o creadores. Alta: crear usuario en Authentication y
+--   insert into perfiles (user_id, rol) select id, 'creadores' from auth.users where email = 'correo';
